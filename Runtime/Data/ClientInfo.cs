@@ -8,18 +8,16 @@ namespace Network_Discovery
     [System.Serializable]
     public struct ClientInfo : INetworkSerializable
     {
-        // Plaintext fields (in memory)
-        public string MacAddress;
+        public string UniqueId;
         public long LastSeenTicks; // stores DateTime.Now.Ticks
         public ulong CurrentClientId;
         public bool IsConnected;
 
-        // Property to get LastSeen as DateTime
         public DateTime LastSeen => new DateTime(LastSeenTicks);
 
-        public ClientInfo(string mac)
+        public ClientInfo(string id)
         {
-            MacAddress = mac;
+            UniqueId = id;
             LastSeenTicks = DateTime.Now.Ticks;
             CurrentClientId = ulong.MaxValue;
             _encryptedPayload = null;
@@ -36,7 +34,7 @@ namespace Network_Discovery
                 // Write plaintext fields to a temporary buffer
                 using (FastBufferWriter tempWriter = new FastBufferWriter(256, Allocator.Temp))
                 {
-                    tempWriter.WriteValueSafe(MacAddress);
+                    tempWriter.WriteValueSafe(UniqueId);
                     tempWriter.WriteValueSafe(LastSeenTicks);
                     tempWriter.WriteValueSafe(CurrentClientId);
 
@@ -69,7 +67,7 @@ namespace Network_Discovery
                 // Read the fields from the decrypted data
                 using (FastBufferReader tempReader = new FastBufferReader(plainData, Allocator.Temp))
                 {
-                    tempReader.ReadValueSafe(out MacAddress);
+                    tempReader.ReadValueSafe(out UniqueId);
                     tempReader.ReadValueSafe(out LastSeenTicks);
                     tempReader.ReadValueSafe(out CurrentClientId);
                 }
@@ -77,7 +75,7 @@ namespace Network_Discovery
         }
 
         public override string ToString() 
-            => $"MacAddress: {MacAddress}, LastSeen: {LastSeen}, CurrentClientId: {CurrentClientId}, " +
+            => $"MacAddress: {UniqueId}, LastSeen: {LastSeen}, CurrentClientId: {CurrentClientId}, " +
                $"IsConnected: {IsConnected}";
     }
 }

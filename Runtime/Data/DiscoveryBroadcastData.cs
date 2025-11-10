@@ -11,23 +11,23 @@ namespace Network_Discovery
         public string AuthTokenHash;
         public long Timestamp;
         public string Nonce;
-        public string MacAddress;
+        public string UniqueId;
 
         public DiscoveryBroadcastData(string rawKey)
         {
             AuthTokenHash = CryptoHelper.EncryptString("authToken", rawKey);
             Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             Nonce = Guid.NewGuid().ToString();
-            MacAddress = string.Empty;
+            UniqueId = string.Empty;
             _encryptedPayload = null;
         }
 
-        public DiscoveryBroadcastData(string rawKey, string macAddress)
+        public DiscoveryBroadcastData(string rawKey, string uniqueId)
         {
             AuthTokenHash = CryptoHelper.EncryptString("authToken", rawKey);
             Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             Nonce = Guid.NewGuid().ToString();
-            MacAddress = macAddress;
+            UniqueId = uniqueId;
             _encryptedPayload = null;
         }
 
@@ -43,7 +43,7 @@ namespace Network_Discovery
                     tempWriter.WriteValueSafe(AuthTokenHash);
                     tempWriter.WriteValueSafe(Timestamp);
                     tempWriter.WriteValueSafe(Nonce);
-                    tempWriter.WriteValueSafe(MacAddress);
+                    tempWriter.WriteValueSafe(UniqueId);
 
                     byte[] plainData = tempWriter.ToArray();
                     _encryptedPayload = CryptoHelper.EncryptBytes(plainData, key);
@@ -67,7 +67,7 @@ namespace Network_Discovery
                     AuthTokenHash = "";
                     Timestamp = 0;
                     Nonce = "";
-                    MacAddress = "";
+                    UniqueId = "";
                     Debug.LogWarning("[DiscoveryBroadcastData] Decryption failed; using defaults.");
                     return;
                 }
@@ -77,7 +77,7 @@ namespace Network_Discovery
                     tempReader.ReadValueSafe(out AuthTokenHash);
                     tempReader.ReadValueSafe(out Timestamp);
                     tempReader.ReadValueSafe(out Nonce);
-                    tempReader.ReadValueSafe(out MacAddress);
+                    tempReader.ReadValueSafe(out UniqueId);
                 }
             }
         }

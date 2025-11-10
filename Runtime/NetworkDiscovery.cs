@@ -19,7 +19,8 @@ namespace Network_Discovery
     public class NetworkDiscovery : MonoBehaviour
     {
         public static NetworkDiscovery SingletonInstance { get; private set; }
-
+        private const string UnnamedMessageId = "UniqueIdentifier";
+        
         //========================================
         // Events (Server-only)
         //========================================
@@ -411,9 +412,9 @@ namespace Network_Discovery
                     Debug.Log($"A client has connected with PID {data.ClientId}");
                     if (data.ClientId == networkManager.LocalClientId) // Is the connected client the local?
                     {
-                        // Double verification of MAC address for safety.
-                        SendMacHandshake();
-                        OnClientConnection?.Invoke(data.ClientId, GetMacAddress());
+                        // Double verification with unique ID before accepting connection
+                        SendUniqueId();
+                        OnClientConnection?.Invoke(data.ClientId, GetUniqueId());
                     }
 
                     break;
@@ -425,14 +426,11 @@ namespace Network_Discovery
                         {
                             info.IsConnected = false;
                             info.LastSeenTicks = DateTime.Now.Ticks;
-                            _clientRegistry[info.MacAddress] = info;
-                            OnClientDisconnection?.Invoke(info.MacAddress);
+                            _clientRegistry[info.UniqueId] = info;
+                            OnClientDisconnection?.Invoke(info.UniqueId);
 
                             Debug.Log(
-                                $"[ClientRegistry] Updated registry of {info.MacAddress}: {_clientRegistry[info.MacAddress]}");
-#if UNITY_EDITOR
-                            editorClientRegistry = _clientRegistry.Values.ToList();
-#endif
+                                $"[ClientRegistry] Updated registry of {info.UniqueId}: {_clientRegistry[info.UniqueId]}");
                         }
                     }
                     else
@@ -442,12 +440,16 @@ namespace Network_Discovery
 
                     break;
             }
+            
+#if UNITY_EDITOR
+            editorClientRegistry = _clientRegistry.Values.ToList();
+#endif
         }
 
         private void OnServerStarted()
         {
             NetworkManager.Singleton.CustomMessagingManager
-                .RegisterNamedMessageHandler("ClientMacHandshake", OnMacHandshakeMessageReceived);
+                .RegisterNamedMessageHandler(UnnamedMessageId, OnIdReceived);
 
             // If the server should broadcast its presence after a delay:
             StartCoroutine(StartDiscovery(true, serverBroadcastDelay));
@@ -562,7 +564,7 @@ namespace Network_Discovery
         /// </summary>
         /// <param name="senderClientId">The ID of the client sending the handshake message.</param>
         /// <param name="reader">The message payload received from the client.</param>
-        private void OnMacHandshakeMessageReceived(ulong senderClientId, FastBufferReader reader)
+        private void OnIdReceived(ulong senderClientId, FastBufferReader reader)
         {
             if (!NetworkManager.IsServer || !enableClientRegistry) return;
 
@@ -571,7 +573,7 @@ namespace Network_Discovery
                 if (!reader.TryBeginRead(sizeof(uint))) return;
                 reader.ReadValueSafe(out uint payloadSize);
 
-                if (payloadSize == 0 || payloadSize > 1024) return;
+                if (payloadSize is 0 or > 1024) return;
                 if (!reader.TryBeginRead((int)payloadSize)) return;
 
                 byte[] enc = new byte[payloadSize];
@@ -580,8 +582,8 @@ namespace Network_Discovery
                 byte[] dec = CryptoHelper.DecryptBytes(enc, SharedKey);
                 if (dec == null || dec.Length == 0) return;
 
-                string mac = Encoding.UTF8.GetString(dec).Trim();
-                if (IsValidMacAddress(mac)) RegisterClientMac(senderClientId, mac);
+                string id = Encoding.UTF8.GetString(dec).Trim();
+                RegisterClientWithId(senderClientId, id);
             }
             catch (Exception ex)
             {
@@ -590,7 +592,7 @@ namespace Network_Discovery
         }
 
 
-        private void SendMacHandshake()
+        private void SendUniqueId()
         {
             if (!NetworkManager.Singleton.IsConnectedClient)
             {
@@ -598,8 +600,8 @@ namespace Network_Discovery
                 return;
             }
 
-            string mac = GetMacAddress();
-            byte[] plainData = Encoding.UTF8.GetBytes(mac);
+            string id = GetUniqueId();
+            byte[] plainData = Encoding.UTF8.GetBytes(id);
             byte[] encryptedData = CryptoHelper.EncryptBytes(plainData, SharedKey);
             uint size = (uint)encryptedData.Length;
 
@@ -608,34 +610,34 @@ namespace Network_Discovery
             writer.WriteBytesSafe(encryptedData, (int)size);
 
             NetworkManager.Singleton.CustomMessagingManager
-                .SendNamedMessage("ClientMacHandshake", NetworkManager.ServerClientId, writer);
+                .SendNamedMessage(UnnamedMessageId, NetworkManager.ServerClientId, writer);
 
             if (_localHasConnected)
             {
                 Debug.Log($"Local client has reconnected to the server.");
-                OnClientReconnection?.Invoke(networkManager.LocalClientId, mac);
+                OnClientReconnection?.Invoke(networkManager.LocalClientId, id);
             }
 
             _localHasConnected = true;
-            Debug.Log($"{networkManager.LocalClientId} sent handshake message to server with MAC {mac}");
+            Debug.Log($"{networkManager.LocalClientId} sent handshake message to server with MAC {id}");
         }
 
-        private void RegisterClientMac(ulong clientId, string mac)
+        private void RegisterClientWithId(ulong clientId, string id)
         {
-            if (_clientRegistry.TryGetValue(mac, out var info))
+            if (_clientRegistry.TryGetValue(id, out var info))
             {
                 Debug.Log($"[SERVER] Client {clientId} reconnected.");
                 
                 info.LastSeenTicks = DateTime.UtcNow.Ticks;
                 info.CurrentClientId = clientId;
                 info.IsConnected = true;
-                _clientRegistry[mac] = info;
+                _clientRegistry[id] = info;
                 
-                OnClientReconnection?.Invoke(clientId, mac);
+                OnClientReconnection?.Invoke(clientId, id);
             }
             else
             {
-                _clientRegistry[mac] = new ClientInfo(mac)
+                _clientRegistry[id] = new ClientInfo(id)
                 {
                     LastSeenTicks = DateTime.UtcNow.Ticks,
                     CurrentClientId = clientId,
@@ -644,15 +646,14 @@ namespace Network_Discovery
             }
 
             // oude PID-mapping opruimen als dezelfde client opnieuw verbindt
-            if (_pidToMac.TryGetValue(clientId, out var oldMac) && oldMac != mac) _clientRegistry.Remove(oldMac);
+            if (_pidToMac.TryGetValue(clientId, out var oldMac) && oldMac != id) _clientRegistry.Remove(oldMac);
 
-            _pidToMac[clientId] = mac;
-
-            OnClientConnection?.Invoke(clientId, mac);
+            _pidToMac[clientId] = id;
 
 #if UNITY_EDITOR
             editorClientRegistry = _clientRegistry.Values.ToList();
 #endif
+            OnClientConnection?.Invoke(clientId, id);
         }
 
 
@@ -930,21 +931,6 @@ namespace Network_Discovery
             return "127.0.0.1"; // ultimate fallback
         }
 
-        /// <summary>
-        /// Validates whether a given string conforms to a valid MAC address format.
-        /// </summary>
-        /// <param name="mac">The string representation of the MAC address to validate.</param>
-        /// <returns>True if the string is a valid MAC address, otherwise false.</returns>
-        private static bool IsValidMacAddress(string mac)
-        {
-            if (string.IsNullOrWhiteSpace(mac)) return false;
-
-            // accepteert zowel “A1-B2-C3-D4-E5-F6” als “A1:B2:C3:D4:E5:F6” of “A1B2C3D4E5F6”
-            return System.Text.RegularExpressions.Regex.IsMatch(
-                mac,
-                @"^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$|^([0-9A-Fa-f]{12})$");
-        }
-
 
         private string GetLocalAddressFor(IPEndPoint remote)
         {
@@ -985,7 +971,7 @@ namespace Network_Discovery
         {
             if (enableClientRegistry)
             {
-                string mac = GetMacAddress();
+                string mac = GetUniqueId();
                 return new DiscoveryBroadcastData(SharedKey, mac);
             }
             else
@@ -994,27 +980,8 @@ namespace Network_Discovery
             }
         }
 
-        private string GetMacAddress()
-        {
-            try
-            {
-                var interfaces = NetworkInterface.GetAllNetworkInterfaces();
-                foreach (var nic in interfaces)
-                {
-                    if (nic.OperationalStatus == OperationalStatus.Up &&
-                        nic.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-                    {
-                        return nic.GetPhysicalAddress().ToString();
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.LogError("Failed to get MAC address: " + ex.Message);
-            }
+        private string GetUniqueId() => SystemInfo.deviceUniqueIdentifier;
 
-            return "";
-        }
 
         private void WriteHeader(FastBufferWriter writer, MessageType type)
         {
