@@ -348,7 +348,8 @@ namespace Network_Discovery
         private UdpClient _client;
         private NetworkReachability _lastReachability;
         private static bool _localHasConnected;
-
+        private static string _cachedMacAddress;
+        
         //////////////////////////////////////////////////////////////////////////////////
         // Unity Lifecycle Methods
         //////////////////////////////////////////////////////////////////////////////////
@@ -994,26 +995,108 @@ namespace Network_Discovery
             }
         }
 
+        /// <summary>
+        /// Gets the local machine's MAC address if possible. If no valid MAC can be resolved
+        /// (e.g., no active network adapters, restricted platform), a deterministic pseudo-MAC
+        /// based on the device identifier is used. As a last resort, a random locally-administered
+        /// MAC is generated. The returned value always conforms to the MAC format expected by
+        /// IsValidMacAddress (12 hex chars, no separators).
+        /// </summary>
         private string GetMacAddress()
         {
+            if (!string.IsNullOrEmpty(_cachedMacAddress))
+                return _cachedMacAddress;
+
+            // 1) Try real NIC MAC first
             try
             {
-                var interfaces = NetworkInterface.GetAllNetworkInterfaces();
+                var interfaces = NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(n =>
+                        n.OperationalStatus == OperationalStatus.Up &&
+                        n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
+                        n.NetworkInterfaceType != NetworkInterfaceType.Tunnel);
+
                 foreach (var nic in interfaces)
                 {
-                    if (nic.OperationalStatus == OperationalStatus.Up &&
-                        nic.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                    var physical = nic.GetPhysicalAddress();
+                    if (physical != null)
                     {
-                        return nic.GetPhysicalAddress().ToString();
+                        string mac = physical.ToString();
+                        if (!string.IsNullOrWhiteSpace(mac))
+                        {
+                            // Normalize: uppercase, 12 hex chars, no separators
+                            mac = mac.Replace(":", "").Replace("-", "").ToUpperInvariant();
+                            if (mac.Length == 12)
+                            {
+                                _cachedMacAddress = mac;
+                                return _cachedMacAddress;
+                            }
+                        }
                     }
                 }
             }
-            catch (Exception ex)
+            catch (System.Exception ex)
             {
-                Debug.LogError("Failed to get MAC address: " + ex.Message);
+                Debug.LogWarning("[NetworkDiscovery] Failed to get real MAC address: " + ex.Message);
             }
 
-            return "";
+            // 2) Fallback: deterministic pseudo-MAC from deviceUniqueIdentifier
+            try
+            {
+                string deviceId = SystemInfo.deviceUniqueIdentifier;
+                if (!string.IsNullOrEmpty(deviceId))
+                {
+                    using (var sha = SHA256.Create())
+                    {
+                        byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(deviceId));
+
+                        // Take first 6 bytes => 12 hex chars
+                        var sb = new StringBuilder(12);
+                        for (int i = 0; i < 6; i++)
+                            sb.Append(hash[i].ToString("X2"));
+
+                        string pseudoMac = sb.ToString();
+                        if (pseudoMac.Length == 12)
+                        {
+                            _cachedMacAddress = pseudoMac;
+                            return _cachedMacAddress;
+                        }
+                    }
+                }
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogWarning("[NetworkDiscovery] Failed to generate pseudo-MAC from device ID: " + ex.Message);
+            }
+
+            // 3) Last resort: random locally-administered unicast MAC
+            try
+            {
+                byte[] bytes = new byte[6];
+                using (var rng = RandomNumberGenerator.Create())
+                {
+                    rng.GetBytes(bytes);
+                }
+
+                // Set "locally administered" bit and ensure "unicast"
+                bytes[0] |= 0x02; // LAA
+                bytes[0] &= 0xFE; // unicast
+
+                var sb = new StringBuilder(12);
+                for (int i = 0; i < 6; i++)
+                    sb.Append(bytes[i].ToString("X2"));
+
+                _cachedMacAddress = sb.ToString();
+                return _cachedMacAddress;
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogError("[NetworkDiscovery] Failed to generate random fallback MAC: " + ex.Message);
+            }
+
+            // Absolute last fallback: static dummy, still valid format
+            _cachedMacAddress = "020000000000"; // locally-administered, unicast
+            return _cachedMacAddress;
         }
 
         private void WriteHeader(FastBufferWriter writer, MessageType type)
