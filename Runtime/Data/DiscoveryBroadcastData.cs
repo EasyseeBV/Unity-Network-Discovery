@@ -1,12 +1,11 @@
-﻿// DiscoveryBroadcastData.cs
+// DiscoveryBroadcastData.cs
 using System;
-using Unity.Collections;
-using Unity.Netcode;
+using System.IO;
 using UnityEngine;
 
 namespace Network_Discovery
 {
-    public struct DiscoveryBroadcastData : INetworkSerializable
+    public struct DiscoveryBroadcastData
     {
         public string AuthTokenHash;
         public long Timestamp;
@@ -19,7 +18,6 @@ namespace Network_Discovery
             Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             Nonce = Guid.NewGuid().ToString();
             MacAddress = string.Empty;
-            _encryptedPayload = null;
         }
 
         public DiscoveryBroadcastData(string rawKey, string macAddress)
@@ -28,57 +26,43 @@ namespace Network_Discovery
             Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             Nonce = Guid.NewGuid().ToString();
             MacAddress = macAddress;
-            _encryptedPayload = null;
         }
 
-        private byte[] _encryptedPayload;
-
-        public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
+        public byte[] Serialize(string sharedKey)
         {
-            string key = NetworkDiscovery.SharedKey;
-            if (serializer.IsWriter)
+            using var ms = new MemoryStream();
+            using var writer = new BinaryWriter(ms);
+            writer.Write(AuthTokenHash ?? "");
+            writer.Write(Timestamp);
+            writer.Write(Nonce ?? "");
+            writer.Write(MacAddress ?? "");
+            return CryptoHelper.EncryptBytes(ms.ToArray(), sharedKey);
+        }
+
+        public static bool TryDeserialize(byte[] encrypted, string sharedKey, out DiscoveryBroadcastData result)
+        {
+            result = default;
+            byte[] plain = CryptoHelper.DecryptBytes(encrypted, sharedKey);
+            if (plain == null || plain.Length == 0)
             {
-                using (var tempWriter = new FastBufferWriter(256, Allocator.Temp))
-                {
-                    tempWriter.WriteValueSafe(AuthTokenHash);
-                    tempWriter.WriteValueSafe(Timestamp);
-                    tempWriter.WriteValueSafe(Nonce);
-                    tempWriter.WriteValueSafe(MacAddress);
-
-                    byte[] plainData = tempWriter.ToArray();
-                    _encryptedPayload = CryptoHelper.EncryptBytes(plainData, key);
-
-                    int length = _encryptedPayload.Length;
-                    serializer.SerializeValue(ref length);
-                    serializer.SerializeValue(ref _encryptedPayload);
-                }
+                Debug.LogWarning("[DiscoveryBroadcastData] Decryption failed.");
+                return false;
             }
-            else
+
+            try
             {
-                int length = 0;
-                serializer.SerializeValue(ref length);
-                if (_encryptedPayload == null || _encryptedPayload.Length != length)
-                    _encryptedPayload = new byte[length];
-                serializer.SerializeValue(ref _encryptedPayload);
-
-                byte[] plainData = CryptoHelper.DecryptBytes(_encryptedPayload, key);
-                if (plainData == null)
-                {
-                    AuthTokenHash = "";
-                    Timestamp = 0;
-                    Nonce = "";
-                    MacAddress = "";
-                    Debug.LogWarning("[DiscoveryBroadcastData] Decryption failed; using defaults.");
-                    return;
-                }
-
-                using (var tempReader = new FastBufferReader(plainData, Allocator.Temp))
-                {
-                    tempReader.ReadValueSafe(out AuthTokenHash);
-                    tempReader.ReadValueSafe(out Timestamp);
-                    tempReader.ReadValueSafe(out Nonce);
-                    tempReader.ReadValueSafe(out MacAddress);
-                }
+                using var ms = new MemoryStream(plain);
+                using var reader = new BinaryReader(ms);
+                result.AuthTokenHash = reader.ReadString();
+                result.Timestamp = reader.ReadInt64();
+                result.Nonce = reader.ReadString();
+                result.MacAddress = reader.ReadString();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[DiscoveryBroadcastData] Deserialization failed: {ex.Message}");
+                return false;
             }
         }
     }

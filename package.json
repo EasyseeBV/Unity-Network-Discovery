@@ -1,16 +1,12 @@
 {
     "name": "com.easysee.networkdiscovery",
-    "version": "1.1.0",
+    "version": "2.0.0",
     "displayName": "Network Discovery System",
-    "description": "A library for local network discovery, allowing server/clients to find each-other over their local network.",
+    "description": "A library for local network discovery, allowing server/clients to find each-other over their local network. Transport-agnostic: works with any Unity networking implementation.",
     "unity": "6000.0",
     "author": {
       "name": "oeds",
       "email": "oeds@easysee.nl"
     },
-  "dependencies": {
-    "com.unity.netcode.gameobjects": "2.2.0",
-    "com.unity.transport": "2.4.0",
-    "com.unity.multiplayer.playmode": "1.4.2"
-  }
+    "dependencies": {}
 }

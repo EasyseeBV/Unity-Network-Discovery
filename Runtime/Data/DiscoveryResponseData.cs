@@ -1,12 +1,11 @@
-﻿// DiscoveryResponseData.cs
+// DiscoveryResponseData.cs
 using System;
-using Unity.Collections;
-using Unity.Netcode;
+using System.IO;
 using UnityEngine;
 
 namespace Network_Discovery
 {
-    public struct DiscoveryResponseData : INetworkSerializable
+    public struct DiscoveryResponseData
     {
         public ushort Port;
         public string ServerAddress;
@@ -17,54 +16,41 @@ namespace Network_Discovery
             AuthTokenHash = CryptoHelper.EncryptString("authToken", rawKey);
             Port = port;
             ServerAddress = serverAddress;
-            _encryptedPayload = null;
         }
 
-        private byte[] _encryptedPayload;
-
-        public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
+        public byte[] Serialize(string sharedKey)
         {
-            string key = NetworkDiscovery.SharedKey;
-            if (serializer.IsWriter)
+            using var ms = new MemoryStream();
+            using var writer = new BinaryWriter(ms);
+            writer.Write(Port);
+            writer.Write(ServerAddress ?? "");
+            writer.Write(AuthTokenHash ?? "");
+            return CryptoHelper.EncryptBytes(ms.ToArray(), sharedKey);
+        }
+
+        public static bool TryDeserialize(byte[] encrypted, string sharedKey, out DiscoveryResponseData result)
+        {
+            result = default;
+            byte[] plain = CryptoHelper.DecryptBytes(encrypted, sharedKey);
+            if (plain == null || plain.Length == 0)
             {
-                using (var tempWriter = new FastBufferWriter(128, Allocator.Temp))
-                {
-                    tempWriter.WriteValueSafe(Port);
-                    tempWriter.WriteValueSafe(ServerAddress);
-                    tempWriter.WriteValueSafe(AuthTokenHash);
-
-                    byte[] plainData = tempWriter.ToArray();
-                    _encryptedPayload = CryptoHelper.EncryptBytes(plainData, key);
-
-                    int length = _encryptedPayload.Length;
-                    serializer.SerializeValue(ref length);
-                    serializer.SerializeValue(ref _encryptedPayload);
-                }
+                Debug.LogWarning("[DiscoveryResponseData] Decryption failed.");
+                return false;
             }
-            else
+
+            try
             {
-                int length = 0;
-                serializer.SerializeValue(ref length);
-                if (_encryptedPayload == null || _encryptedPayload.Length != length)
-                    _encryptedPayload = new byte[length];
-                serializer.SerializeValue(ref _encryptedPayload);
-
-                byte[] plainData = CryptoHelper.DecryptBytes(_encryptedPayload, key);
-                if (plainData == null)
-                {
-                    Port = 0;
-                    ServerAddress = "";
-                    AuthTokenHash = "";
-                    Debug.LogWarning("[DiscoveryResponseData] Decryption failed; using defaults.");
-                    return;
-                }
-
-                using (var tempReader = new FastBufferReader(plainData, Allocator.Temp))
-                {
-                    tempReader.ReadValueSafe(out Port);
-                    tempReader.ReadValueSafe(out ServerAddress);
-                    tempReader.ReadValueSafe(out AuthTokenHash);
-                }
+                using var ms = new MemoryStream(plain);
+                using var reader = new BinaryReader(ms);
+                result.Port = reader.ReadUInt16();
+                result.ServerAddress = reader.ReadString();
+                result.AuthTokenHash = reader.ReadString();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[DiscoveryResponseData] Deserialization failed: {ex.Message}");
+                return false;
             }
         }
     }
