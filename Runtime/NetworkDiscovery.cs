@@ -350,6 +350,7 @@ namespace Network_Discovery
         private NetworkReachability _lastReachability;
         private static bool _localHasConnected;
         private static string _cachedMacAddress;
+        private bool _isHandlingConnectionChange;
         
         //////////////////////////////////////////////////////////////////////////////////
         // Unity Lifecycle Methods
@@ -457,10 +458,12 @@ namespace Network_Discovery
 
         private void HandleConnectionChange(bool cleanChange = true)
         {
-            // The user can decide if they want an immediate reconnection attempt:
+            if (!Application.isPlaying || _isHandlingConnectionChange) return;
             if (autoReconnect)
             {
-                StartConnection();
+                _isHandlingConnectionChange = true;
+                try { StartConnection(); }
+                finally { _isHandlingConnectionChange = false; }
             }
         }
 
