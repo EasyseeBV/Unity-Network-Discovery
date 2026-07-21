@@ -351,6 +351,7 @@ namespace Network_Discovery
         private static bool _localHasConnected;
         private static string _cachedMacAddress;
         private bool _isHandlingConnectionChange;
+        private bool _isQuitting;
         
         //////////////////////////////////////////////////////////////////////////////////
         // Unity Lifecycle Methods
@@ -364,6 +365,8 @@ namespace Network_Discovery
 
         private void OnEnable()
         {
+            Application.quitting += OnApplicationQuitting;
+
             networkManager.OnServerStarted += OnServerStarted;
             networkManager.OnConnectionEvent += OnConnectionEvent;
             networkManager.OnServerStopped += HandleConnectionChange;
@@ -393,6 +396,8 @@ namespace Network_Discovery
         {
             StopAllCoroutines();
             StopDiscovery();
+
+            Application.quitting -= OnApplicationQuitting;
 
             networkManager.OnServerStarted -= OnServerStarted;
             networkManager.OnConnectionEvent -= OnConnectionEvent;
@@ -456,9 +461,18 @@ namespace Network_Discovery
             StartCoroutine(StartDiscovery(true, serverBroadcastDelay));
         }
 
+        private void OnApplicationQuitting()
+        {
+            _isQuitting = true;
+        }
+
         private void HandleConnectionChange(bool cleanChange = true)
         {
-            if (!Application.isPlaying || _isHandlingConnectionChange) return;
+#if UNITY_EDITOR
+            // During ExitingPlayMode, Application.isPlaying is still true, but this is not:
+            if (!UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode) return;
+#endif
+            if (!Application.isPlaying || _isQuitting || _isHandlingConnectionChange) return;
             if (autoReconnect)
             {
                 _isHandlingConnectionChange = true;
