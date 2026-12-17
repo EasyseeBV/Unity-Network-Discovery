@@ -702,19 +702,11 @@ namespace Network_Discovery
 
         private void StopDiscovery()
         {
-            if (_client != null)
-            {
-                _client.Close();
-                _client.Dispose();
-                _client = null;
-            }
-
-            if (_cancellationTokenSource != null)
-            {
-                _cancellationTokenSource.Cancel();
-                _cancellationTokenSource.Dispose();
-                _cancellationTokenSource = null;
-            }
+            _cancellationTokenSource?.Cancel();
+            _client?.Dispose();
+            _client = null;
+            _cancellationTokenSource?.Dispose();
+            _cancellationTokenSource = null;
 
             IsServer = false;
             IsClient = false;
@@ -748,6 +740,12 @@ namespace Network_Discovery
                 }
                 catch (OperationCanceledException)
                 {
+                    break;
+                }
+                catch (SocketException ex) when (token.IsCancellationRequested &&
+                                                 ex.SocketErrorCode == SocketError.OperationAborted)
+                {
+                    // Stopping discovery can abort a pending UDP receive.
                     break;
                 }
                 catch (Exception ex)
